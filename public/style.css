@@ -445,7 +445,18 @@ body.view-practice .player, body.view-practice .jump-now { display: none; }
 .p-pos { flex: 1; text-align: center; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .steps { margin: 10px 0 0; max-width: none; }
 .p-how { margin: 8px 0 0; font-size: 13px; line-height: 1.6; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); }
-#shPeek { margin-top: 10px; }
+/* シャドーイング card: blank front, English + translation on the back; grows with the sentence. */
+.sh-stage { margin-top: 12px; perspective: 1400px; touch-action: pan-y; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.sh-card { display: grid; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3,.7,.3,1); }
+.sh-card.flipped { transform: rotateY(180deg); }
+.sh-card.instant { transition: none; }
+@media (prefers-reduced-motion: reduce) { .sh-card { transition: none; } }
+.sh-card > .face { grid-area: 1 / 1; position: relative; inset: auto; min-height: 180px; border-radius: 16px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+.sh-card > .front { align-items: center; justify-content: center; text-align: center; padding: 16px; }
+.sh-card > .back { overflow: visible; padding: 16px; -webkit-user-select: text; }
+#shCloze { padding-top: 16px; border-top: 1px solid var(--line); }
+#shCloze .p-en { margin: 0 0 10px; }
+#shResult { background: var(--surface); border: 1px solid var(--line); }
 .p-playinfo { margin: 6px 0 0; text-align: center; font-size: 13px; color: var(--muted); min-height: 1em; }
 .p-ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .p-ctrl label { display: inline-flex; align-items: center; gap: 6px; }

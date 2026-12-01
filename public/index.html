@@ -112,27 +112,34 @@
       <div class="p-nav">
         <button id="shPrev" class="icon-btn" aria-label="前の文">‹</button>
         <span id="shPos" class="p-pos"></span>
+        <button id="shStar" class="star" aria-pressed="false" aria-label="スター">☆</button>
         <button id="shRandom" class="pill">ランダム</button>
         <button id="shNext" class="icon-btn" aria-label="次の文">›</button>
       </div>
       <div id="shSteps" class="chips steps" role="tablist" aria-label="練習のステップ"></div>
       <p id="shHow" class="p-how"></p>
-      <div class="p-card">
-        <div class="p-meta"><span id="shMeta"></span><a id="shSrc" target="_blank" rel="noopener"></a></div>
-        <div id="shText" class="p-en"></div>
-        <p id="shJa" class="p-ja small"></p>
-        <button id="shPeek" class="pill">英文を表示</button>
-        <div id="shCloze" class="p-cloze" hidden>
-          <div id="shRatio" class="seg small" aria-label="穴の数"></div>
-          <div class="row">
-            <button id="shGrade" class="btn">答え合わせ</button>
-            <button id="shRemake" class="btn ghost">穴を作り直す</button>
+      <div id="shStage" class="sh-stage">
+        <div id="shCard" class="sh-card">
+          <div id="shFront" class="face front"></div>
+          <div class="face back">
+            <div class="p-meta"><span id="shMeta"></span><a id="shSrc" target="_blank" rel="noopener"></a></div>
+            <div id="shText" class="p-en"></div>
+            <p id="shJa" class="p-ja small"></p>
           </div>
         </div>
-        <div id="shResult" class="p-result" hidden></div>
       </div>
+      <div id="shCloze" class="p-card p-cloze" hidden>
+        <div id="shClozeText" class="p-en"></div>
+        <div id="shRatio" class="seg small" aria-label="穴の数"></div>
+        <div class="row">
+          <button id="shGrade" class="btn">答え合わせ</button>
+          <button id="shRemake" class="btn ghost">穴を作り直す</button>
+        </div>
+      </div>
+      <div id="shResult" class="p-result" hidden></div>
       <div class="p-actions">
         <button id="shPlay" class="btn big">▶ 再生</button>
+        <button id="shFlip" class="btn big ghost">めくる</button>
       </div>
       <p id="shPlayInfo" class="p-playinfo"></p>
       <div class="p-ctrl">
@@ -151,7 +158,7 @@
         <label class="toggle"><input type="checkbox" id="shRecModel"> 録音中にお手本を流す（イヤホン推奨）</label>
       </div>
       <p id="shToolsNote" class="note p-note"></p>
-      <p class="note p-note">①〜⑥を順に進めます。長時間より毎日 10〜15 分ずつ続けるのがコツ。8〜9 割聞き取れるレベルの文を選びましょう。単語をタップで意味の確認・マイ単語への追加。PC では Space = 再生／停止、← → = 前後の文。<br>例文: <a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）。音声はブラウザ内蔵の読み上げ（無料）です。</p>
+      <p class="note p-note">①〜⑥を順に進めます。長時間より毎日 10〜15 分ずつ続けるのがコツ。8〜9 割聞き取れるレベルの文を選びましょう。カードをタップすると裏に英文と訳、英文の単語をタップで意味の確認・マイ単語への追加。☆ でスター登録。PC では Space = 再生／停止、Enter = めくる、← → = 前後の文、S = スター。<br>例文: <a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR）。音声はブラウザ内蔵の読み上げ（無料）です。</p>
     </section>
   </main>
 

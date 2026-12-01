@@ -2,6 +2,8 @@
 // Follows the stepwise method used in shadowing research (Kadota): listen for meaning → mumbling →
 // overlapping (parallel reading) → prosody shadowing → content shadowing → check
 // (cloze dictation, recording yourself, and a speech-recognition check of what you said).
+// Each sentence is a flashcard like the word book: the front is blank, tapping it shows the English and
+// its translation on the back, and ☆ stars a sentence for the スター list.
 import { $, store, escapeHtml } from './util.js';
 import * as speech from './speech.js';
 import {
@@ -10,35 +12,40 @@ import {
 } from './sentences.js';
 
 const STEPS = [
-  { label: '① 聞く', text: 'ja', how: '英文を見ずに聞き、日本語訳で意味をつかみます。まだ声は出しません。わからない単語は「英文を表示」してタップで確認。' },
-  { label: '② マンブリング', text: 'none', how: '英文を見ずに、音声の少し後ろを小声でブツブツ追いかけます。音の流れとリズムをつかむ段階です。' },
-  { label: '③ オーバーラッピング', text: 'en', how: '英文を見ながら音声とぴったり同時に読みます。強弱・区切り・音のつながりを合わせましょう。' },
-  { label: '④ プロソディ', text: 'none', how: '英文を見ずに、1〜2語遅れて声に出して追いかけます。イントネーションとリズムをまねることに集中。' },
-  { label: '⑤ コンテンツ', text: 'ja', how: '意味を思い浮かべながらシャドーイング。言っている内容が頭に浮かんでいれば合格です。' },
-  { label: '⑥ チェック', text: 'cloze', how: '穴埋めで聞き取れているか確認。録音して聞き比べたり、発音チェックで通じるか試しましょう。' },
+  { label: '① 聞く', how: 'カードを見ずに聞き、意味をつかみます。まだ声は出しません。聞き終えたらカードをタップして英文と訳を確認。わからない単語はタップで意味を確認。' },
+  { label: '② マンブリング', how: 'カードはめくらずに、音声の少し後ろを小声でブツブツ追いかけます。音の流れとリズムをつかむ段階です。' },
+  { label: '③ オーバーラッピング', how: 'カードをめくって英文を見ながら、音声とぴったり同時に読みます。強弱・区切り・音のつながりを合わせましょう。' },
+  { label: '④ プロソディ', how: 'カードはめくらずに、1〜2語遅れて声に出して追いかけます。イントネーションとリズムをまねることに集中。' },
+  { label: '⑤ コンテンツ', how: '意味を思い浮かべながらシャドーイング。内容が浮かばなかったらカードをめくって訳を確認しましょう。' },
+  { label: '⑥ チェック', cloze: true, how: '下の穴埋めで聞き取れているか確認。録音して聞き比べたり、発音チェックで通じるか試しましょう。' },
 ];
 const RATIOS = [[0.25, '少なめ'], [0.45, '多め'], [1, '全部（ディクテーション）']];
 const STOP = new Set('a an the to of in on at for and or but is are was were be been am i you he she it we they my your his her its our their me him us them this that do does did not no so as with by from'.split(' '));
 
 const st = {
-  level: store.get('shadowLevel', '1'),            // '1' | '2' | '3' | 'weak' | 'custom'
+  level: store.get('shadowLevel', '1'),            // '1' | '2' | '3' | 'star' | 'weak' | 'custom'
   pos: store.get('shadowPos', {}),                 // level -> index
   step: store.get('shadowStep', 0),
   rate: store.get('shadowRate', 0.9),
-  reps: store.get('shadowReps', 3),
+  reps: store.get('shadowReps', 1),
   gap: store.get('shadowGap', false),
   auto: store.get('shadowAuto', false),
   ratio: store.get('shadowRatio', 0.25),
   recModel: store.get('shadowRecModel', true),
   custom: store.get('shadowCustom', []),           // [{id: 'c1', en, ja: ''}]
 };
+// Starred sentences, with a copy of the text so pasted ones survive pasting new text: [{key, id, level, en, ja}].
+let stars = store.get('shadowStars', []);
+if (!Array.isArray(stars)) stars = [];
+const starKey = (s) => (typeof s.id === 'number' ? `t${s.id}` : `c:${s.en}`);
+const isStarred = (s) => !!s && stars.some((x) => x.key === starKey(s));
 let hooks = null;
 let items = [];
 let list = [];
 let cur = null;
 let tokens = [];
 let blanks = new Set();
-let peek = false;
+let flipped = false;
 let playing = null;     // {left, timer}
 let recorder = null;    // active recording
 let myVoice = null;     // object URL of the last recording
@@ -58,12 +65,14 @@ export function init(h) {
   $('shPrev').addEventListener('click', () => go(-1));
   $('shNext').addEventListener('click', () => go(1));
   $('shRandom').addEventListener('click', () => { if (list.length) setPos(Math.floor(Math.random() * list.length)); });
+  $('shStar').addEventListener('click', toggleStar);
+  $('shFlip').addEventListener('click', () => setFlip(!flipped));
+  initStage();
   $('shSteps').addEventListener('click', (e) => {
     const b = e.target.closest('[data-step]');
     if (b) setStep(Number(b.dataset.step));
   });
   $('shPlay').addEventListener('click', () => (playing ? stop() : play()));
-  $('shPeek').addEventListener('click', () => { peek = !peek; renderText(); });
 
   $('shRate').value = st.rate;
   $('shRate').addEventListener('input', (e) => {
@@ -84,18 +93,18 @@ export function init(h) {
     st.ratio = Number(b.dataset.v);
     store.set('shadowRatio', st.ratio);
     makeBlanks();
-    renderText();
+    renderSteps();
   });
   $('shGrade').addEventListener('click', gradeCloze);
-  $('shRemake').addEventListener('click', () => { makeBlanks(); renderText(); });
-  $('shText').addEventListener('click', (e) => {
+  $('shRemake').addEventListener('click', () => { makeBlanks(); renderCloze(); });
+  $('shClozeText').addEventListener('click', (e) => {
     const w = e.target.closest('.w');
     if (w) openWordPopup(w.dataset.word, cur);
   });
-  $('shText').addEventListener('keydown', (e) => {
+  $('shClozeText').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || !e.target.matches('input.blank')) return;
     e.preventDefault();
-    const inputs = [...$('shText').querySelectorAll('input.blank')];
+    const inputs = [...$('shClozeText').querySelectorAll('input.blank')];
     const i = inputs.indexOf(e.target);
     if (i < inputs.length - 1) inputs[i + 1].focus(); else gradeCloze();
   });
@@ -120,7 +129,7 @@ export async function show() {
     items = await loadSentences();
   } catch {
     if (!st.custom.length) {
-      $('shText').textContent = '例文データを読み込めませんでした。インターネットにつながる状態で開き直すか、英文を貼り付けて練習してください。';
+      $('shFront').innerHTML = '<p class="muted">例文データを読み込めませんでした。インターネットにつながる状態で開き直すか、英文を貼り付けて練習してください。</p>';
       return;
     }
   }
@@ -152,12 +161,38 @@ export async function openSentence(s) {
 function buildList() {
   if (st.level === 'custom') list = st.custom;
   else if (st.level === 'weak') list = items.filter((s) => record(s.id)?.weak);
-  else list = items.filter((s) => String(s.level) === st.level);
+  else if (st.level === 'star') {
+    // Tatoeba sentences come from the current data (it may have been rebuilt); pasted ones from the copy.
+    const byId = new Map(items.map((s) => [s.id, s]));
+    list = stars.map((x) => (typeof x.id === 'number' && byId.get(x.id)) || { id: x.id, level: x.level, en: x.en, ja: x.ja });
+  } else list = items.filter((s) => String(s.level) === st.level);
+  renderLevels();
+  $('customBox').open = st.level === 'custom' && !st.custom.length;
+}
+
+function renderLevels() {
   const weak = items.filter((s) => record(s.id)?.weak).length;
   const seg = (v, label) => `<button data-v="${v}" aria-pressed="${st.level === v}">${label}</button>`;
   $('shadowLevel').innerHTML = Object.entries(LEVELS).map(([v, l]) => seg(v, l)).join('')
-    + seg('weak', `苦手 ${weak}`) + seg('custom', `貼り付け ${st.custom.length}`);
-  $('customBox').open = st.level === 'custom' && !st.custom.length;
+    + seg('star', `★ スター ${stars.length}`) + seg('weak', `苦手 ${weak}`) + seg('custom', `貼り付け ${st.custom.length}`);
+}
+
+/** Stars or unstars the current sentence. The スター list keeps showing it until the list is reopened. */
+function toggleStar() {
+  if (!cur) return;
+  const key = starKey(cur);
+  if (isStarred(cur)) stars = stars.filter((x) => x.key !== key);
+  else stars.push({ key, id: cur.id, level: cur.level ?? null, en: cur.en, ja: cur.ja || '' });
+  store.set('shadowStars', stars);
+  renderStar();
+  renderLevels();
+}
+
+function renderStar() {
+  const on = isStarred(cur);
+  $('shStar').textContent = on ? '★' : '☆';
+  $('shStar').setAttribute('aria-pressed', on);
+  $('shStar').disabled = !cur;
 }
 
 function setPos(i) {
@@ -177,7 +212,7 @@ function load() {
   finishRecord(false);
   const i = Math.min(st.pos[st.level] || 0, Math.max(0, list.length - 1));
   cur = list[i] || null;
-  peek = false;
+  setFlip(false, true);
   $('shResult').hidden = true;
   if (myVoice) { URL.revokeObjectURL(myVoice); myVoice = null; }
   $('shMine').hidden = true;
@@ -187,21 +222,75 @@ function load() {
     $('shMeta').textContent = '';
     $('shSrc').textContent = '';
     $('shJa').textContent = '';
-    $('shText').innerHTML = `<p class="muted">${st.level === 'custom' ? '上の「英文を貼り付けて練習」に英文を入れてください。' : st.level === 'weak' ? '苦手な文はまだありません（瞬間英作文で × を付けた文がここに入ります）。' : '例文がありません。'}</p>`;
+    $('shText').textContent = '';
+    const empty = {
+      custom: '上の「英文を貼り付けて練習」に英文を入れてください。',
+      weak: '苦手な文はまだありません（瞬間英作文で × を付けた文がここに入ります）。',
+      star: 'スターを付けた文はまだありません。文の ☆ をタップすると登録できます。',
+    };
+    $('shFront').innerHTML = `<p class="muted">${empty[st.level] || '例文がありません。'}</p>`;
     $('shPlay').disabled = true;
+    $('shFlip').disabled = true;
+    renderStar();
     renderSteps();
     return;
   }
+  $('shFront').textContent = '';
   $('shPlay').disabled = false;
+  $('shFlip').disabled = false;
   tokens = tokenize(cur.en);
   makeBlanks();
   $('shPos').textContent = `${i + 1} / ${list.length}`;
   const best = typeof cur.id === 'number' ? record(cur.id)?.best : null;
-  $('shMeta').textContent = [st.level === 'custom' ? '貼り付けた英文' : LEVELS[cur.level], best != null ? `発音ベスト ${best}%` : ''].filter(Boolean).join('・');
+  $('shMeta').textContent = [LEVELS[cur.level] || '貼り付けた英文', best != null ? `発音ベスト ${best}%` : ''].filter(Boolean).join('・');
   $('shSrc').textContent = typeof cur.id === 'number' ? `Tatoeba #${cur.id}` : '';
   if (typeof cur.id === 'number') $('shSrc').href = tatoebaUrl(cur.id); else $('shSrc').removeAttribute('href');
+  $('shText').innerHTML = wordsHtml(cur.en);
+  $('shJa').textContent = cur.ja || '';
+  $('shJa').hidden = !cur.ja;
+  renderStar();
   renderSteps();
   renderRate();
+  idleInfo();
+}
+
+/* ---------------- card ---------------- */
+
+/** Front: blank. Back: the English (tappable words) and its translation. */
+function setFlip(on, instant = false) {
+  flipped = on && !!cur;
+  const card = $('shCard');
+  if (instant) card.classList.add('instant');
+  card.classList.toggle('flipped', flipped);
+  if (instant) requestAnimationFrame(() => card.classList.remove('instant'));
+  $('shFlip').textContent = flipped ? '表に戻す' : 'めくる';
+  idleInfo();
+}
+
+function initStage() {
+  const stage = $('shStage');
+  let start = null;
+  let swiped = false;
+  stage.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY }; swiped = false; });
+  stage.addEventListener('pointerup', (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = true; go(dx < 0 ? 1 : -1); }
+  });
+  stage.addEventListener('click', (e) => {
+    if (swiped) { swiped = false; return; }
+    if (!cur || e.target.closest('a')) return;
+    const w = flipped && e.target.closest('.w');
+    if (w) { openWordPopup(w.dataset.word, cur); return; }
+    // Taps on the back flip it back, unless text is being selected.
+    if (!window.getSelection()?.toString()) setFlip(!flipped);
+  });
+}
+
+function idleInfo() {
+  if (!playing) $('shPlayInfo').textContent = cur && !flipped ? 'カードをタップすると英文と訳が見られます' : '';
 }
 
 /* ---------------- steps & text ---------------- */
@@ -209,7 +298,6 @@ function load() {
 function setStep(i) {
   st.step = Math.max(0, Math.min(STEPS.length - 1, i));
   store.set('shadowStep', st.step);
-  peek = false;
   stop();
   renderSteps();
 }
@@ -218,10 +306,9 @@ function renderSteps() {
   $('shSteps').innerHTML = STEPS.map((s, i) => `<button class="chip" data-step="${i}" aria-selected="${i === st.step}">${s.label}</button>`).join('');
   $('shSteps').querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   $('shHow').textContent = STEPS[st.step].how;
-  const check = STEPS[st.step].text === 'cloze';
-  $('shCloze').hidden = !check || !cur;
+  $('shCloze').hidden = !STEPS[st.step].cloze || !cur;
   $('shRatio').innerHTML = RATIOS.map(([v, l]) => `<button data-v="${v}" aria-pressed="${v === st.ratio}">${l}</button>`).join('');
-  renderText();
+  renderCloze();
 }
 
 function makeBlanks() {
@@ -234,32 +321,19 @@ function makeBlanks() {
   blanks = new Set([...pool].sort(() => Math.random() - 0.5).slice(0, n));
 }
 
-function renderText() {
-  if (!cur) return;
-  const mode = peek ? 'en' : STEPS[st.step].text;
-  const el = $('shText');
-  el.className = 'p-en';
-  $('shJa').textContent = cur.ja || '';
-  $('shJa').hidden = !cur.ja || mode === 'none';
-  $('shPeek').hidden = mode === 'en';
-  $('shPeek').textContent = '英文を表示';
-  if (peek) { $('shPeek').hidden = false; $('shPeek').textContent = '英文を隠す'; }
-  if (mode === 'en') {
-    el.innerHTML = wordsHtml(cur.en);
-  } else if (mode === 'cloze') {
-    el.innerHTML = tokens.map((t, i) => {
-      if (!blanks.has(i)) return t.word ? `${escapeHtml(t.pre)}<span class="w" data-i="${i}" data-word="${escapeHtml(t.word)}">${escapeHtml(t.word)}</span>${escapeHtml(t.post)}` : escapeHtml(t.text);
-      const size = Math.max(3, t.word.length + 1);
-      return `${escapeHtml(t.pre)}<span class="blank-wrap" data-i="${i}"><input class="blank" data-i="${i}" size="${size}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="空欄"></span>${escapeHtml(t.post)}`;
-    }).join(' ');
-  } else {
-    el.classList.add('hidden-text');
-    el.innerHTML = `<span class="muted">${mode === 'ja' ? '（英文は隠しています）' : '（文字を見ずに練習）'}</span>`;
-  }
+/** Step ⑥: the sentence with some words blanked out, below the card. */
+function renderCloze() {
+  const el = $('shClozeText');
+  if (!cur || $('shCloze').hidden) { el.textContent = ''; return; }
+  el.innerHTML = tokens.map((t, i) => {
+    if (!blanks.has(i)) return t.word ? `${escapeHtml(t.pre)}<span class="w" data-i="${i}" data-word="${escapeHtml(t.word)}">${escapeHtml(t.word)}</span>${escapeHtml(t.post)}` : escapeHtml(t.text);
+    const size = Math.max(3, t.word.length + 1);
+    return `${escapeHtml(t.pre)}<span class="blank-wrap" data-i="${i}"><input class="blank" data-i="${i}" size="${size}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="空欄"></span>${escapeHtml(t.post)}`;
+  }).join(' ');
 }
 
 function gradeCloze() {
-  const inputs = [...$('shText').querySelectorAll('input.blank')];
+  const inputs = [...$('shClozeText').querySelectorAll('input.blank')];
   if (!inputs.length) return;
   const clean = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9']/g, '');
   let ok = 0;
@@ -324,6 +398,7 @@ function stop() {
   clearHighlight($('shText'));
   $('shPlay').textContent = '▶ 再生';
   $('shPlayInfo').textContent = '';
+  idleInfo();
 }
 
 function renderRate() {
@@ -489,6 +564,11 @@ function useCustom() {
 function onKey(e) {
   if ($('shadowView').hidden || e.target.closest('input, select, textarea, dialog[open], summary') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); if (playing) stop(); else play(); }
+  else if (e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    if (e.target.closest('button, a')) return;
+    e.preventDefault();
+    setFlip(!flipped);
+  } else if (e.key === 's' || e.key === 'S') toggleStar();
   else if (e.key === 'ArrowRight') go(1);
   else if (e.key === 'ArrowLeft') go(-1);
 }
