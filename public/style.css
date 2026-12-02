@@ -443,8 +443,6 @@ body.view-practice .player, body.view-practice .jump-now { display: none; }
 .p-nav { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .p-nav .icon-btn { font-size: 30px; line-height: 1; background: var(--surface-2); }
 .p-pos { flex: 1; text-align: center; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.steps { margin: 10px 0 0; max-width: none; }
-.p-how { margin: 8px 0 0; font-size: 13px; line-height: 1.6; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); }
 /* シャドーイング card: blank front, English + translation on the back; grows with the sentence. */
 .sh-stage { margin-top: 12px; perspective: 1400px; touch-action: pan-y; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sh-card { display: grid; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3,.7,.3,1); }

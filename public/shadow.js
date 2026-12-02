@@ -1,7 +1,5 @@
-// シャドーイング: one sentence at a time with the browser's free text-to-speech.
-// Follows the stepwise method used in shadowing research (Kadota): listen for meaning → mumbling →
-// overlapping (parallel reading) → prosody shadowing → content shadowing → check
-// (recording yourself and a speech-recognition check of what you said).
+// シャドーイング: one sentence at a time with the browser's free text-to-speech, plus recording
+// yourself and a speech-recognition check of what you said.
 // Each sentence is a flashcard like the word book: the front is blank, tapping it shows the English and
 // its translation on the back, and ☆ stars a sentence for the スター list.
 import { $, store, escapeHtml } from './util.js';
@@ -11,23 +9,13 @@ import {
   highlightAt, clearHighlight, openWordPopup,
 } from './sentences.js';
 
-const STEPS = [
-  { label: '① 聞く', how: 'カードを見ずに聞き、意味をつかみます。まだ声は出しません。聞き終えたらカードをタップして英文と訳を確認。わからない単語はタップで意味を確認。' },
-  { label: '② マンブリング', how: 'カードはめくらずに、音声の少し後ろを小声でブツブツ追いかけます。音の流れとリズムをつかむ段階です。' },
-  { label: '③ オーバーラッピング', how: 'カードをめくって英文を見ながら、音声とぴったり同時に読みます。強弱・区切り・音のつながりを合わせましょう。' },
-  { label: '④ プロソディ', how: 'カードはめくらずに、1〜2語遅れて声に出して追いかけます。イントネーションとリズムをまねることに集中。' },
-  { label: '⑤ コンテンツ', how: '意味を思い浮かべながらシャドーイング。内容が浮かばなかったらカードをめくって訳を確認しましょう。' },
-  { label: '⑥ チェック', how: '録音してお手本と聞き比べたり、発音チェックで通じるか試しましょう。' },
-];
 
 const st = {
   level: store.get('shadowLevel', '1'),            // '1' | '2' | '3' | 'star' | 'weak' | 'custom'
   pos: store.get('shadowPos', {}),                 // level -> index
-  step: store.get('shadowStep', 0),
   rate: store.get('shadowRate', 0.9),
   reps: store.get('shadowReps', 1),
   gap: store.get('shadowGap', false),
-  auto: store.get('shadowAuto', false),
   recModel: store.get('shadowRecModel', true),
   custom: store.get('shadowCustom', []),           // [{id: 'c1', en, ja: ''}]
 };
@@ -64,10 +52,6 @@ export function init(h) {
   $('shStar').addEventListener('click', toggleStar);
   $('shFlip').addEventListener('click', () => setFlip(!flipped));
   initStage();
-  $('shSteps').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-step]');
-    if (b) setStep(Number(b.dataset.step));
-  });
   $('shPlay').addEventListener('click', () => (playing ? stop() : play()));
 
   $('shRate').value = st.rate;
@@ -78,7 +62,7 @@ export function init(h) {
   });
   $('shReps').value = String(st.reps);
   $('shReps').addEventListener('change', (e) => { st.reps = Number(e.target.value); store.set('shadowReps', st.reps); });
-  for (const [id, key] of [['shGap', 'gap'], ['shAuto', 'auto'], ['shRecModel', 'recModel']]) {
+  for (const [id, key] of [['shGap', 'gap'], ['shRecModel', 'recModel']]) {
     $(id).checked = st[key];
     $(id).addEventListener('change', (e) => { st[key] = e.target.checked; store.set(`shadow${key[0].toUpperCase()}${key.slice(1)}`, st[key]); });
   }
@@ -118,7 +102,7 @@ export function hide() {
   finishRecord(false);
 }
 
-/** Opens a given sentence (from 瞬間英作文) at step ①. */
+/** Opens a given sentence (from 瞬間英作文). */
 export async function openSentence(s) {
   items = await loadSentences().catch(() => items);
   st.level = String(s.level);
@@ -127,8 +111,6 @@ export async function openSentence(s) {
   const i = list.findIndex((x) => x.id === s.id);
   if (i >= 0) st.pos[st.level] = i;
   store.set('shadowPos', st.pos);
-  st.step = 0;
-  store.set('shadowStep', st.step);
 }
 
 /* ---------------- sentence list ---------------- */
@@ -207,7 +189,6 @@ function load() {
     $('shPlay').disabled = true;
     $('shFlip').disabled = true;
     renderStar();
-    renderSteps();
     return;
   }
   $('shFront').textContent = '';
@@ -223,7 +204,6 @@ function load() {
   $('shJa').textContent = cur.ja || '';
   $('shJa').hidden = !cur.ja;
   renderStar();
-  renderSteps();
   renderRate();
   idleInfo();
 }
@@ -267,21 +247,6 @@ function idleInfo() {
   if (!playing) $('shPlayInfo').textContent = cur && !flipped ? 'カードをタップすると英文と訳が見られます' : '';
 }
 
-/* ---------------- steps & text ---------------- */
-
-function setStep(i) {
-  st.step = Math.max(0, Math.min(STEPS.length - 1, i));
-  store.set('shadowStep', st.step);
-  stop();
-  renderSteps();
-}
-
-function renderSteps() {
-  $('shSteps').innerHTML = STEPS.map((s, i) => `<button class="chip" data-step="${i}" aria-selected="${i === st.step}">${s.label}</button>`).join('');
-  $('shSteps').querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-  $('shHow').textContent = STEPS[st.step].how;
-}
-
 /* ---------------- playback ---------------- */
 
 function play() {
@@ -305,22 +270,12 @@ function playOnce() {
       clearHighlight(el);
       if (!playing) return;
       playing.left--;
-      if (!ok || playing.left <= 0) { finished(ok); return; }
+      if (!ok || playing.left <= 0) { stop(); return; }
       // Repeating leaves as long a pause as the sentence took; shadowing just a short breath.
       const pause = st.gap ? Math.max(1200, ms * 1.15) : 900;
       playing.timer = setTimeout(playOnce, pause);
     },
   });
-}
-
-function finished(ok) {
-  stop();
-  if (ok && st.auto && st.step < STEPS.length - 1) {
-    setStep(st.step + 1);
-    playing = { left: 0, timer: setTimeout(play, 1200) };
-    $('shPlay').textContent = '■ 停止';
-    $('shPlayInfo').textContent = `次は ${STEPS[st.step].label}`;
-  }
 }
 
 function stop() {
