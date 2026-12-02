@@ -1,7 +1,7 @@
 // シャドーイング: one sentence at a time with the browser's free text-to-speech.
 // Follows the stepwise method used in shadowing research (Kadota): listen for meaning → mumbling →
 // overlapping (parallel reading) → prosody shadowing → content shadowing → check
-// (cloze dictation, recording yourself, and a speech-recognition check of what you said).
+// (recording yourself and a speech-recognition check of what you said).
 // Each sentence is a flashcard like the word book: the front is blank, tapping it shows the English and
 // its translation on the back, and ☆ stars a sentence for the スター list.
 import { $, store, escapeHtml } from './util.js';
@@ -17,10 +17,8 @@ const STEPS = [
   { label: '③ オーバーラッピング', how: 'カードをめくって英文を見ながら、音声とぴったり同時に読みます。強弱・区切り・音のつながりを合わせましょう。' },
   { label: '④ プロソディ', how: 'カードはめくらずに、1〜2語遅れて声に出して追いかけます。イントネーションとリズムをまねることに集中。' },
   { label: '⑤ コンテンツ', how: '意味を思い浮かべながらシャドーイング。内容が浮かばなかったらカードをめくって訳を確認しましょう。' },
-  { label: '⑥ チェック', cloze: true, how: '下の穴埋めで聞き取れているか確認。録音して聞き比べたり、発音チェックで通じるか試しましょう。' },
+  { label: '⑥ チェック', how: '録音してお手本と聞き比べたり、発音チェックで通じるか試しましょう。' },
 ];
-const RATIOS = [[0.25, '少なめ'], [0.45, '多め'], [1, '全部（ディクテーション）']];
-const STOP = new Set('a an the to of in on at for and or but is are was were be been am i you he she it we they my your his her its our their me him us them this that do does did not no so as with by from'.split(' '));
 
 const st = {
   level: store.get('shadowLevel', '1'),            // '1' | '2' | '3' | 'star' | 'weak' | 'custom'
@@ -30,7 +28,6 @@ const st = {
   reps: store.get('shadowReps', 1),
   gap: store.get('shadowGap', false),
   auto: store.get('shadowAuto', false),
-  ratio: store.get('shadowRatio', 0.25),
   recModel: store.get('shadowRecModel', true),
   custom: store.get('shadowCustom', []),           // [{id: 'c1', en, ja: ''}]
 };
@@ -44,7 +41,6 @@ let items = [];
 let list = [];
 let cur = null;
 let tokens = [];
-let blanks = new Set();
 let flipped = false;
 let playing = null;     // {left, timer}
 let recorder = null;    // active recording
@@ -87,27 +83,6 @@ export function init(h) {
     $(id).addEventListener('change', (e) => { st[key] = e.target.checked; store.set(`shadow${key[0].toUpperCase()}${key.slice(1)}`, st[key]); });
   }
 
-  $('shRatio').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-v]');
-    if (!b) return;
-    st.ratio = Number(b.dataset.v);
-    store.set('shadowRatio', st.ratio);
-    makeBlanks();
-    renderSteps();
-  });
-  $('shGrade').addEventListener('click', gradeCloze);
-  $('shRemake').addEventListener('click', () => { makeBlanks(); renderCloze(); });
-  $('shClozeText').addEventListener('click', (e) => {
-    const w = e.target.closest('.w');
-    if (w) openWordPopup(w.dataset.word, cur);
-  });
-  $('shClozeText').addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !e.target.matches('input.blank')) return;
-    e.preventDefault();
-    const inputs = [...$('shClozeText').querySelectorAll('input.blank')];
-    const i = inputs.indexOf(e.target);
-    if (i < inputs.length - 1) inputs[i + 1].focus(); else gradeCloze();
-  });
 
   $('shRec').addEventListener('click', toggleRecord);
   $('shMine').addEventListener('click', () => playMine());
@@ -239,7 +214,6 @@ function load() {
   $('shPlay').disabled = false;
   $('shFlip').disabled = false;
   tokens = tokenize(cur.en);
-  makeBlanks();
   $('shPos').textContent = `${i + 1} / ${list.length}`;
   const best = typeof cur.id === 'number' ? record(cur.id)?.best : null;
   $('shMeta').textContent = [LEVELS[cur.level] || '貼り付けた英文', best != null ? `発音ベスト ${best}%` : ''].filter(Boolean).join('・');
@@ -306,47 +280,6 @@ function renderSteps() {
   $('shSteps').innerHTML = STEPS.map((s, i) => `<button class="chip" data-step="${i}" aria-selected="${i === st.step}">${s.label}</button>`).join('');
   $('shSteps').querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   $('shHow').textContent = STEPS[st.step].how;
-  $('shCloze').hidden = !STEPS[st.step].cloze || !cur;
-  $('shRatio').innerHTML = RATIOS.map(([v, l]) => `<button data-v="${v}" aria-pressed="${v === st.ratio}">${l}</button>`).join('');
-  renderCloze();
-}
-
-function makeBlanks() {
-  const words = tokens.map((t, i) => (t.word ? i : -1)).filter((i) => i >= 0);
-  if (st.ratio >= 1) { blanks = new Set(words); return; }
-  const n = Math.max(1, Math.round(words.length * st.ratio));
-  // Prefer content words; fall back to any word for very short sentences.
-  const content = words.filter((i) => !STOP.has(tokens[i].word.toLowerCase()));
-  const pool = content.length >= n ? content : words;
-  blanks = new Set([...pool].sort(() => Math.random() - 0.5).slice(0, n));
-}
-
-/** Step ⑥: the sentence with some words blanked out, below the card. */
-function renderCloze() {
-  const el = $('shClozeText');
-  if (!cur || $('shCloze').hidden) { el.textContent = ''; return; }
-  el.innerHTML = tokens.map((t, i) => {
-    if (!blanks.has(i)) return t.word ? `${escapeHtml(t.pre)}<span class="w" data-i="${i}" data-word="${escapeHtml(t.word)}">${escapeHtml(t.word)}</span>${escapeHtml(t.post)}` : escapeHtml(t.text);
-    const size = Math.max(3, t.word.length + 1);
-    return `${escapeHtml(t.pre)}<span class="blank-wrap" data-i="${i}"><input class="blank" data-i="${i}" size="${size}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="空欄"></span>${escapeHtml(t.post)}`;
-  }).join(' ');
-}
-
-function gradeCloze() {
-  const inputs = [...$('shClozeText').querySelectorAll('input.blank')];
-  if (!inputs.length) return;
-  const clean = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9']/g, '');
-  let ok = 0;
-  for (const input of inputs) {
-    const t = tokens[Number(input.dataset.i)];
-    const right = clean(input.value) === clean(t.word);
-    if (right) ok++;
-    input.classList.toggle('ok', right);
-    input.classList.toggle('ng', !right);
-    input.closest('.blank-wrap').querySelector('.ans')?.remove();
-    if (!right) input.insertAdjacentHTML('afterend', `<span class="ans">${escapeHtml(t.word)}</span>`);
-  }
-  showResult(`穴埋め ${ok} / ${inputs.length}${ok === inputs.length ? '　全問正解！' : '　赤い所をもう一度聞いてみましょう'}`);
 }
 
 /* ---------------- playback ---------------- */
