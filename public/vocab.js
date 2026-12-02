@@ -4,6 +4,7 @@
 import { $, store, norm, escapeHtml } from './util.js';
 import * as db from './db.js';
 import { speak } from './speech.js';
+import { cardSwipe } from './swipe.js';
 
 const vocab = new Map();   // book title -> {words, byNo, byCd, source}
 // Built-in idiom deck (public/idioms.json), independent of the selected audio book.
@@ -619,7 +620,7 @@ function flip() {
 
 function move(delta) {
   const next = cards.i + delta;
-  if (next < 0) return;
+  if (next < 0) return false;
   cards.i = next >= cards.order.length ? 0 : next;
   cards.flipped = false;
   $('card').classList.add('instant');
@@ -628,19 +629,10 @@ function move(delta) {
 }
 
 function initCards() {
-  let start = null;
-  let swiped = false;
   const stage = $('cardStage');
-  stage.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY }; swiped = false; });
-  stage.addEventListener('pointerup', (e) => {
-    if (!start) return;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    start = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = true; move(dx < 0 ? 1 : -1); }
-  });
+  // Tap flips; swipe left = next card, right = previous.
+  cardSwipe(stage, $('cardSlide'), { next: () => move(1), prev: () => move(-1) });
   stage.addEventListener('click', (e) => {
-    if (swiped) { swiped = false; return; }
     // Taps on the back face's scrollable details still flip, unless text is being selected.
     if (!window.getSelection()?.toString()) flip();
     e.preventDefault();

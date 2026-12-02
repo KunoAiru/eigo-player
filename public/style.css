@@ -287,7 +287,7 @@ main { max-width: 720px; margin: 0 auto; }
 .cards-foot .btn:disabled { opacity: .4; }
 .card-stage {
   flex: 1; min-height: 0; width: 100%; max-width: 560px; margin: 0 auto; padding: 4px 16px;
-  perspective: 1400px; touch-action: pan-y; cursor: pointer; user-select: none;
+  touch-action: pan-y; cursor: pointer; user-select: none;
 }
 .card {
   position: relative; width: 100%; height: 100%;
@@ -443,8 +443,13 @@ body.view-practice .player, body.view-practice .jump-now { display: none; }
 .p-nav { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .p-nav .icon-btn { font-size: 30px; line-height: 1; background: var(--surface-2); }
 .p-pos { flex: 1; text-align: center; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* swipe wrapper (swipe.js moves it sideways; the card inside flips in 3D) */
+.slide { perspective: 1400px; }
+.card-stage .slide { height: 100%; }
+/* A card sliding out must not widen the page. */
+.cards[open], #shadowView { overflow-x: hidden; overflow-x: clip; }
 /* シャドーイング card: blank front, English + translation on the back; grows with the sentence. */
-.sh-stage { margin-top: 12px; perspective: 1400px; touch-action: pan-y; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.sh-stage { margin-top: 12px; touch-action: pan-y; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sh-card { display: grid; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3,.7,.3,1); }
 .sh-card.flipped { transform: rotateY(180deg); }
 .sh-card.instant { transition: none; }

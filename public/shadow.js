@@ -8,6 +8,7 @@ import {
   loadSentences, LEVELS, tatoebaUrl, record, updateRecord, tokenize, wordsHtml,
   highlightAt, clearHighlight, openWordPopup,
 } from './sentences.js';
+import { cardSwipe } from './swipe.js';
 
 
 const st = {
@@ -159,7 +160,7 @@ function setPos(i) {
 }
 
 function go(delta) {
-  if (!list.length) return;
+  if (!list.length) return false;
   setPos(((st.pos[st.level] || 0) + delta + list.length) % list.length);
 }
 
@@ -223,18 +224,9 @@ function setFlip(on, instant = false) {
 
 function initStage() {
   const stage = $('shStage');
-  let start = null;
-  let swiped = false;
-  stage.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY }; swiped = false; });
-  stage.addEventListener('pointerup', (e) => {
-    if (!start) return;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    start = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = true; go(dx < 0 ? 1 : -1); }
-  });
+  // Tap flips; swipe left = next sentence, right = previous.
+  cardSwipe(stage, $('shSlide'), { next: () => go(1), prev: () => go(-1) });
   stage.addEventListener('click', (e) => {
-    if (swiped) { swiped = false; return; }
     if (!cur || e.target.closest('a')) return;
     const w = flipped && e.target.closest('.w');
     if (w) { openWordPopup(w.dataset.word, cur); return; }
