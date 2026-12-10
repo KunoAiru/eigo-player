@@ -31,13 +31,32 @@ function voiceScore(v) {
   return s;
 }
 
-export function currentVoice() {
-  return voices.find((v) => v.voiceURI === voiceURI)
-    || [...voices].sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+// Browsers don't say whether a voice is male or female, so it is guessed from the voice's name
+// (Edge / Windows, Chrome "Google UK English Male", macOS / iOS, Android's en-us-x-… voices).
+const FEMALE = /\b(female|woman|aria|jenny|michelle|ana|emma|ava|sonia|libby|natasha|clara|jane|nancy|sara|amber|ashley|cora|elizabeth|monica|zira|hazel|susan|heera|catherine|linda|samantha|karen|moira|tessa|victoria|allison|serena|fiona|kate|nicky|zoe|veena|martha|shelley|sandy|flo|kathy|isha|aurora|neerja|molly|maisie|hollie|abbi|bella|olivia|kimberly|joanna|salli|ivy|kendra|amy|emily|aditi|raveena|nora|ellie|kylie|natalie|freya|ruth|leah|luna|yan|rosa|jessa|ada|evelyn|iob|iog|tpc|tpf|sfg)\b/i;
+const MALE = /\b(male|man|guy|andrew|brian|christopher|eric|davis|roger|steffan|ryan|thomas|william|liam|connor|mitchell|prabhat|james|daniel|alex|fred|aaron|arthur|tom|rishi|oliver|gordon|lee|reed|rocko|ralph|junior|albert|bruce|david|mark|george|richard|sean|ravi|tony|evan|nathan|noah|jacob|kenny|joey|justin|matthew|russell|geraint|brandon|steve|jason|ken|elliot|wayne|duncan|neil|ethan|iol|iom|tpd)\b/i;
+export function genderOf(v) {
+  const name = `${v.name} ${v.voiceURI}`.replace(/[-_]/g, ' ');
+  if (FEMALE.test(name)) return 'female';
+  if (MALE.test(name)) return 'male';
+  if (/^Google US English$/i.test(v.name)) return 'female';
+  return null;
 }
 
-/** The voice picked in the menu: a browser voice's URI, or "fish:<model id>". */
-export const selectedVoice = () => (fishVoice() ? voiceURI : currentVoice()?.voiceURI || '');
+const best = (list) => [...list].sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+const freeGender = () => (voiceURI === 'free:male' ? 'male' : voiceURI === 'free:female' ? 'female' : null);
+
+/** The best free (browser) voice of a gender; null when this device has none. */
+export const freeVoice = (gender) => best(voices.filter((v) => genderOf(v) === gender));
+
+export function currentVoice() {
+  const g = freeGender();
+  if (g) return freeVoice(g) || best(voices);
+  return voices.find((v) => v.voiceURI === voiceURI) || best(voices);
+}
+
+/** The voice picked in the menu: "free:male" / "free:female", a browser voice's URI, or "fish:<model id>". */
+export const selectedVoice = () => (fishVoice() || freeGender() ? voiceURI : currentVoice()?.voiceURI || '');
 
 export function setVoice(uri) {
   voiceURI = uri;
@@ -177,6 +196,9 @@ function speakBrowser(id, text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
   if (v) u.voice = v;
   u.lang = v?.lang || 'en-US';
   u.rate = rate;
+  // No male voice on this device (some Android phones): lower the pitch of the voice there is.
+  const g = freeGender();
+  if (g && !freeVoice(g)) u.pitch = g === 'male' ? 0.6 : 1.3;
   let started = 0;
   u.onstart = () => { started = performance.now(); if (id === session) onStart?.(); };
   u.onboundary = (e) => {

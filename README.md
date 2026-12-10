@@ -104,6 +104,7 @@ node tools/build_listening.mjs
 - 「🗣 発音チェック」: 音声認識（Chrome / Edge / Safari）で言った英語を聞き取り、聞き取れなかった単語を赤で表示・点数化（文ごとのベストを記録）
 - 「英文を貼り付けて練習」: ネットの英文（[VOA Learning English](https://learningenglish.voanews.com) などパブリックドメインの記事がおすすめ）を貼ると 1 文ずつに分けて練習できます
 - 読み上げの声はメニューの「読み上げの声」で選べます（Edge の Natural、Chrome の Google の声が自然）。単語カードも同じ声で読み上げます
+- 「無料の声」の「男性の声」「女性の声」は、端末のブラウザ内蔵の声から男性・女性の声を自動で選びます（料金なし）。端末に該当する声がない場合は声の高さを変えて代用します
 - 「Fish Audio の声 1 / 2」を選ぶと [fish.audio](https://fish.audio/) の音声モデル（`4c37060361204d6fa6d2da5051af76bf`、`6b609be1a71f4d6aab9fc16ba55f9365`）で読み上げます。fish.audio の API キー（有料）をメニューに入力するか、PC サーバーなら `FISH_API_KEY=キー node server.mjs` で起動してください。一度読み上げた英文は端末に保存し、同じ英文で再び料金がかからないようにしています。失敗したときはブラウザの声で読み上げます
 
 例文は [Tatoeba](https://tatoeba.org) の日英対訳（CC BY 2.0 FR）から、単語の頻度と長さでレベル分けした 2,100 文です（`public/sentences.json`）。
