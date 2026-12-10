@@ -7,6 +7,10 @@ import { store } from './util.js';
 export const ttsSupported = 'speechSynthesis' in window;
 let voices = [];
 let voiceURI = store.get('ttsVoice', '');
+// Fish Audio voices were removed: forget a saved one, its API key and the speech cached for it.
+if (String(voiceURI).startsWith('fish:')) { voiceURI = ''; store.set('ttsVoice', ''); }
+try { localStorage.removeItem('fishKey'); } catch { /* storage unavailable */ }
+globalThis.caches?.delete('fish-tts-v1').catch(() => {});
 const voiceListeners = new Set();
 
 function loadVoices() {
@@ -55,83 +59,13 @@ export function currentVoice() {
   return voices.find((v) => v.voiceURI === voiceURI) || best(voices);
 }
 
-/** The voice picked in the menu: "free:male" / "free:female", a browser voice's URI, or "fish:<model id>". */
-export const selectedVoice = () => (fishVoice() || freeGender() ? voiceURI : currentVoice()?.voiceURI || '');
+/** The voice picked in the menu: "free:male" / "free:female" or a browser voice's URI. */
+export const selectedVoice = () => (freeGender() ? voiceURI : currentVoice()?.voiceURI || '');
 
 export function setVoice(uri) {
   voiceURI = uri;
   store.set('ttsVoice', uri);
 }
-
-/* ---------------- Fish Audio voices ---------------- */
-
-// Voice models on fish.audio (https://fish.audio/m/<id>/). Speech is made by the Fish Audio API, which
-// needs the user's own API key; it goes straight from the browser, or through the PC server
-// (server.mjs, /api/tts) when the browser can't reach the API directly or the key lives on the PC.
-export const FISH_VOICES = [
-  { id: '4c37060361204d6fa6d2da5051af76bf', name: 'Fish Audio の声 1' },
-  { id: '6b609be1a71f4d6aab9fc16ba55f9365', name: 'Fish Audio の声 2' },
-];
-const FISH_API = 'https://api.fish.audio/v1/tts';
-const FISH_MODEL = 's1';
-const fishVoice = () => (voiceURI.startsWith('fish:') ? voiceURI.slice(5) : null);
-export const fishKey = () => store.get('fishKey', '');
-export const setFishKey = (key) => store.set('fishKey', key.trim());
-
-const fishMemo = new Map();      // `${voice}|${text}` -> Promise<Blob>
-const TTS_CACHE = 'fish-tts-v1'; // made speech is kept, so the same word costs only once
-
-async function fishFetch(text, voice) {
-  const body = JSON.stringify({ text, reference_id: voice, format: 'mp3', mp3_bitrate: 128, normalize: true, latency: 'normal' });
-  const key = fishKey();
-  const ok = async (res) => {
-    if (res.ok) return res.blob();
-    const msg = await res.text().catch(() => '');
-    throw Object.assign(new Error(`Fish Audio ${res.status} ${msg.slice(0, 120)}`), { status: res.status });
-  };
-  if (key) {
-    try {
-      return await ok(await fetch(FISH_API, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', model: FISH_MODEL },
-        body,
-      }));
-    } catch (err) {
-      if (err.status) throw err;  // the API answered (bad key, no credit...): the PC server won't help
-      // Otherwise the browser was blocked from calling the API (CORS): try the PC server below.
-    }
-  }
-  const res = await fetch('api/tts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { 'X-Fish-Key': key } : {}) },
-    body: JSON.stringify({ text, voice, model: FISH_MODEL }),
-  });
-  if (res.status === 404 || res.status === 405) throw new Error(key ? 'Fish Audio に接続できません' : 'Fish Audio の API キーを設定してください');
-  return ok(res);
-}
-
-function fishAudio(text, voice) {
-  const k = `${voice}|${text}`;
-  if (!fishMemo.has(k)) {
-    const url = `${location.origin}/__tts/${voice}/${encodeURIComponent(text)}`;
-    const p = (async () => {
-      const cache = await caches?.open(TTS_CACHE).catch(() => null);
-      const hit = await cache?.match(url);
-      if (hit) return hit.blob();
-      const blob = await fishFetch(text, voice);
-      cache?.put(url, new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/mpeg' } })).catch(() => {});
-      return blob;
-    })();
-    p.catch(() => fishMemo.delete(k));
-    fishMemo.set(k, p);
-  }
-  return fishMemo.get(k);
-}
-
-let player = null;               // <audio> playing Fish Audio speech
-let onFishError = null;
-/** fn(message) is told when Fish Audio speech fails (the browser voice is used instead). */
-export const onSpeechError = (fn) => { onFishError = fn; };
 
 let session = 0;
 
@@ -140,63 +74,16 @@ let session = 0;
  * onEnd(ok, ms) gets how long the speech took (used to size the pause for repeating).
  * A newer speak() or stopSpeaking() silences the callbacks of the older one.
  */
-export function speak(text, opts = {}) {
+export function speak(text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
   const id = ++session;
-  stopPlayer();
-  const voice = fishVoice();
-  if (voice && text) {
-    if (ttsSupported) speechSynthesis.cancel();
-    fishAudio(text, voice).then((blob) => {
-      if (id !== session) return;
-      playBlob(id, blob, opts);
-    }).catch((err) => {
-      if (id !== session) return;
-      onFishError?.(err?.message || String(err));
-      speakBrowser(id, text, opts);
-    });
-    return id;
-  }
-  speakBrowser(id, text, opts);
-  return id;
-}
-
-function playBlob(id, blob, { rate = 1, onStart, onEnd }) {
-  const a = new Audio(URL.createObjectURL(blob));
-  player = a;
-  a.preservesPitch = true;
-  a.playbackRate = rate;
-  let started = 0;
-  const done = (ok) => {
-    if (player === a) player = null;
-    URL.revokeObjectURL(a.src);
-    if (id !== session) return;
-    session++;
-    onEnd?.(ok, started ? performance.now() - started : 0);
-  };
-  a.onplaying = () => { if (!started) { started = performance.now(); if (id === session) onStart?.(); } };
-  a.onended = () => done(true);
-  a.onerror = () => done(false);
-  a.play().catch(() => done(false));
-}
-
-function stopPlayer() {
-  if (!player) return;
-  const a = player;
-  player = null;
-  a.onended = a.onerror = null;
-  a.pause();
-  URL.revokeObjectURL(a.src);
-}
-
-function speakBrowser(id, text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
-  if (!ttsSupported || !text) { setTimeout(() => onEnd?.(false, 0)); return; }
+  if (!ttsSupported || !text) { setTimeout(() => onEnd?.(false, 0)); return id; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const v = currentVoice();
   if (v) u.voice = v;
   u.lang = v?.lang || 'en-US';
   u.rate = rate;
-  // No male voice on this device (some Android phones): lower the pitch of the voice there is.
+  // No male (or female) voice on this device (some Android phones): change the pitch of the voice there is.
   const g = freeGender();
   if (g && !freeVoice(g)) u.pitch = g === 'male' ? 0.6 : 1.3;
   let started = 0;
@@ -213,11 +100,11 @@ function speakBrowser(id, text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
   u.onerror = () => done(false);
   // Chrome can drop an utterance queued in the same tick as cancel().
   setTimeout(() => { if (id === session) speechSynthesis.speak(u); }, 60);
+  return id;
 }
 
 export function stopSpeaking() {
   session++;
-  stopPlayer();
   if (ttsSupported) speechSynthesis.cancel();
 }
 
