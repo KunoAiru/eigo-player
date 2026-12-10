@@ -661,16 +661,23 @@ function onView(view, prev) {
 function renderVoices() {
   const sel = $('ttsVoice');
   const voices = speech.englishVoices();
-  const cur = speech.currentVoice();
-  sel.innerHTML = voices.length
+  const fish = speech.FISH_VOICES.map((v) => `<option value="fish:${v.id}">${escapeHtml(v.name)}</option>`).join('');
+  const browser = voices.length
     ? voices.map((v) => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)}（${escapeHtml(v.lang)}）</option>`).join('')
-    : `<option>${speech.ttsSupported ? '英語の声が見つかりません' : 'このブラウザは読み上げに対応していません'}</option>`;
-  sel.disabled = !voices.length;
-  if (cur) sel.value = cur.voiceURI;
+    : `<option value="" disabled>${speech.ttsSupported ? '英語の声が見つかりません' : 'このブラウザは読み上げに対応していません'}</option>`;
+  sel.innerHTML = `<optgroup label="Fish Audio（API キーが必要）">${fish}</optgroup><optgroup label="ブラウザの声（無料）">${browser}</optgroup>`;
+  sel.value = speech.selectedVoice();
+  $('fishKeyRow').hidden = !sel.value.startsWith('fish:');
 }
 speech.onVoicesChanged(renderVoices);
-$('ttsVoice').addEventListener('change', (e) => speech.setVoice(e.target.value));
+$('ttsVoice').addEventListener('change', (e) => {
+  speech.setVoice(e.target.value);
+  $('fishKeyRow').hidden = !e.target.value.startsWith('fish:');
+});
 $('ttsTest').addEventListener('click', () => { audio.pause(); speech.speak('Practice makes perfect. Let\'s keep going!'); });
+$('fishKey').value = speech.fishKey();
+$('fishKey').addEventListener('change', (e) => speech.setFishKey(e.target.value));
+speech.onSpeechError((msg) => toast(`Fish Audio の声を使えませんでした（${msg}）。ブラウザの声で読み上げます`));
 
 $('mineExport').addEventListener('click', () => {
   const data = vocab.exportMine();

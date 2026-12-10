@@ -95,6 +95,34 @@ function lanUrls() {
     .map((n) => `http://${n.address}:${PORT}/`);
 }
 
+// Fish Audio speech for the app's voices (the browser may not be allowed to call the API itself).
+// The API key comes from the app (X-Fish-Key) or from the FISH_API_KEY environment variable.
+async function fishTts(req, res) {
+  if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 64 * 1024) { res.writeHead(413); return res.end(); }
+    chunks.push(c);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { body = {}; }
+  const text = String(body.text || '').slice(0, 2000);
+  const voice = String(body.voice || '');
+  const key = String(req.headers['x-fish-key'] || process.env.FISH_API_KEY || '');
+  if (!text || !/^[0-9a-f]{32}$/.test(voice)) { res.writeHead(400); return res.end('bad request'); }
+  if (!key) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Fish Audio の API キーがありません'); }
+  const up = await fetch('https://api.fish.audio/v1/tts', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', model: /^[\w.-]{1,32}$/.test(body.model) ? body.model : 's1' },
+    body: JSON.stringify({ text, reference_id: voice, format: 'mp3', mp3_bitrate: 128, normalize: true, latency: 'normal' }),
+  });
+  const out = Buffer.from(await up.arrayBuffer());
+  res.writeHead(up.status, { 'Content-Type': up.headers.get('content-type') || 'audio/mpeg', 'Cache-Control': 'no-store' });
+  res.end(out);
+}
+
 async function sendFile(req, res, file) {
   let stat;
   try { stat = await fsp.stat(file); } catch { return notFound(res); }
@@ -144,6 +172,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ books: await scanLibrary(), urls: lanUrls() }));
     }
+    if (pathname === '/api/tts') return await fishTts(req, res);
     if (pathname.startsWith('/audio/')) {
       const file = safeJoin(AUDIO_ROOT, pathname.slice('/audio/'.length));
       return file && !file.startsWith(HERE + path.sep) ? sendFile(req, res, file) : notFound(res);

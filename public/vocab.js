@@ -20,7 +20,7 @@ const VIEWS = ['audio', 'words', 'idioms', 'listen', 'drill', 'shadow'];
 let hooks = null;          // {currentBook(), books(), play(book, index)}
 const ui = {
   view: store.get('view', 'audio'),
-  chip: 'all',             // all | fav | rank:N
+  chip: 'all',             // all | fav | fav:N (favourites of RANK N) | rank:N | group:G | mine
   track: null,             // {bookId, index}: words of one audio track
   query: '',
   dir: store.get('cardDir', 'en'),     // en: English → Japanese, ja: Japanese → English
@@ -28,6 +28,8 @@ const ui = {
 };
 const favs = new Set(store.get('favs', []));
 const favKey = (title, no) => `${title}#${no}`;
+const isFavChip = () => ui.chip === 'fav' || ui.chip.startsWith('fav:');
+const ranksOf = (words) => [...new Set(words.map((w) => w.rank).filter(Boolean))].sort((a, b) => a - b);
 
 /* ---------------- data ---------------- */
 
@@ -247,6 +249,8 @@ export function init(h) {
     if (play) { $('wordSheet').close(); hooks.play(hooks.currentBook(), Number(play.dataset.play)); }
     const study = e.target.closest('[data-study]');
     if (study) { $('wordSheet').close(); startCardsFrom(Number(study.dataset.study)); }
+    const study2 = e.target.closest('[data-study-fav]');
+    if (study2) { $('wordSheet').close(); startCardsFrom(Number(study2.dataset.no), study2.dataset.studyFav); }
     const say = e.target.closest('[data-say]');
     if (say) { hooks.pauseAudio?.(); speak(say.dataset.say); }
     const edit = e.target.closest('[data-edit]');
@@ -330,7 +334,10 @@ function visibleWords() {
   if (!v) return [];
   const t = isIdioms() || isMine() ? null : currentTrack();
   let list = t ? wordsForTrack(book, t) : v.words;
-  if (isMine()) { /* no chip filters inside my words */ } else if (ui.chip === 'fav') list = list.filter((w) => favs.has(favKey(title, w.no)));
+  if (isMine()) { /* no chip filters inside my words */ } else if (isFavChip()) {
+    list = list.filter((w) => favs.has(favKey(title, w.no)));
+    if (ui.chip !== 'fav') list = list.filter((w) => String(w.rank) === ui.chip.slice(4));
+  }
   else if (ui.chip.startsWith('rank:')) list = list.filter((w) => String(w.rank) === ui.chip.slice(5));
   else if (ui.chip.startsWith('group:')) list = list.filter((w) => w.group === ui.chip.slice(6));
   const tokens = norm(ui.query).split(' ').filter(Boolean);
@@ -356,16 +363,22 @@ export function renderWords() {
   // Chips come from the book (or idiom) deck even while マイ単語 is shown, so you can switch back.
   const base = isIdioms() ? { title: IDIOMS, v: idioms } : bookDeck();
   const t = isIdioms() || isMine() ? null : currentTrack();
-  const chip = (value, label) => `<button class="chip" role="tab" data-chip="${value}" aria-selected="${value === 'mine' ? isMine() : !isMine() && ui.chip === value}">${escapeHtml(label)}</button>`;
+  const chip = (value, label, on = !isMine() && ui.chip === value, cls = '') => `<button class="chip${cls}" role="tab" data-chip="${value}" aria-selected="${value === 'mine' ? isMine() : on}">${escapeHtml(label)}</button>`;
   const parts = [];
   if (base) {
-    const ranks = [...new Set(base.v.words.map((w) => w.rank).filter(Boolean))].sort((a, b) => a - b);
+    const ranks = ranksOf(base.v.words);
     const groups = [...new Set(base.v.words.map((w) => w.group).filter(Boolean))];
-    const favCount = base.v.words.filter((w) => favs.has(favKey(base.title, w.no))).length;
+    const favWords = base.v.words.filter((w) => favs.has(favKey(base.title, w.no)));
+    // While favourites are shown, they can be narrowed to one RANK (全体 = every favourite).
+    const favRanks = !isMine() && isFavChip() && ranks.length > 1
+      ? [chip('fav', `★全体 ${favWords.length}`, ui.chip === 'fav', ' sub'),
+        ...ranks.map((r) => chip(`fav:${r}`, `★RANK${r} ${favWords.filter((w) => w.rank === r).length}`, undefined, ' sub'))]
+      : [];
     parts.push(
       t ? `<button class="chip track" data-chip="track" aria-selected="true" aria-label="トラックの絞り込みを解除">▶ ${escapeHtml(t.title)} ×</button>` : '',
       chip('all', 'すべて'),
-      chip('fav', `★ お気に入り ${favCount}`),
+      chip('fav', `★ お気に入り ${favWords.length}`, !isMine() && isFavChip()),
+      ...favRanks,
       ...(isIdioms() ? [] : [chip('mine', `✎ マイ単語 ${mineRecs.length}`)]),
       ...(ranks.length > 1 ? ranks.map((r) => chip(`rank:${r}`, `RANK${r}`)) : []),
       ...(groups.length > 1 ? groups.map((g) => chip(`group:${g}`, g)) : []),
@@ -387,7 +400,8 @@ function renderWordList() {
   if (!list.length) {
     const msg = isMine() && !ui.query
       ? 'マイ単語はまだありません。<br>「＋ 追加」から登録するか、瞬間英作文・シャドーイングの英文の単語をタップして追加できます。'
-      : ui.chip === 'fav' ? 'お気に入りはまだありません。単語の ☆ をタップして登録できます。' : '見つかりませんでした';
+      : isFavChip() && !ui.query ? (ui.chip === 'fav' ? 'お気に入りはまだありません。単語の ☆ をタップして登録できます。' : `RANK${escapeHtml(ui.chip.slice(4))} のお気に入りはまだありません。`)
+        : '見つかりませんでした';
     $('wordList').innerHTML = `<li class="empty">${msg}</li>`;
     return;
   }
@@ -458,7 +472,7 @@ function detailHtml(w, { head = true, own = false } = {}) {
   if (w.synonyms.length) parts.push(`<h4>同義語</h4><ul class="d-refs">${w.synonyms.map(refHtml).join('')}</ul>`);
   if (w.antonyms.length) parts.push(`<h4>反意語</h4><ul class="d-refs">${w.antonyms.map(refHtml).join('')}</ul>`);
   if (w.examples.length) {
-    parts.push(`<h4>例文</h4><ul class="d-ex">${w.examples.map((x) => `<li><div class="en">${highlightWord(x.en, w.word)}</div>${x.ja ? `<div class="ja">${escapeHtml(x.ja)}</div>` : ''}</li>`).join('')}</ul>`);
+    parts.push(`<h4>例文</h4><ul class="d-ex">${w.examples.map((x) => `<li><div class="en"><button class="say" data-say="${escapeHtml(x.en)}" aria-label="例文を読み上げ">🔊</button>${highlightWord(x.en, w.word)}</div>${x.ja ? `<div class="ja">${escapeHtml(x.ja)}</div>` : ''}</li>`).join('')}</ul>`);
   }
   if (w.note) parts.push(`<h4>補足</h4><p class="d-note">${escapeHtml(w.note)}</p>`);
   return parts.join('');
@@ -471,12 +485,19 @@ function openDetail(no) {
   const fav = favs.has(favKey(title, w.no));
   const ti = book ? trackForWord(book, w) : -1;
   const own = title === MINE;
+  // Cards "from this word" can run through every word, every favourite, or the favourites of its RANK.
+  const ranks = ranksOf(v.words);
+  const favStudy = fav ? [
+    `<button class="pill" data-study-fav="fav" data-no="${w.no}">★ お気に入り全体でここから学習</button>`,
+    w.rank && ranks.length > 1 ? `<button class="pill" data-study-fav="favRank" data-no="${w.no}">★ RANK${escapeHtml(w.rank)} のお気に入りでここから学習</button>` : '',
+  ] : [];
+  const allStudy = `<button class="pill" data-study="${w.no}">${fav ? '全単語でここから学習' : 'ここからカードで学習'}</button>`;
   $('wordSheetBody').innerHTML = `
     <div class="d-actions">
       <button class="star big" data-fav="${w.no}" aria-pressed="${fav}" aria-label="お気に入り">${fav ? '★' : '☆'}</button>
       <button class="pill" data-say="${escapeHtml(w.word)}">🔊 読み上げ</button>
       ${ti >= 0 ? `<button class="pill" data-play="${ti}">▶ 収録音声を再生${w.cd ? `（CD${escapeHtml(w.cd)}）` : ''}</button>` : ''}
-      <button class="pill" data-study="${w.no}">ここからカードで学習</button>
+      ${isFavChip() && !own ? [...favStudy, allStudy].join('') : [allStudy, ...favStudy].join('')}
       ${own ? `<button class="pill" data-edit="${w.no}">編集</button><button class="pill danger" data-del-mine="${w.no}">削除</button>` : ''}
     </div>
     ${detailHtml(w, { own })}`;
@@ -563,12 +584,22 @@ function startCards(words) {
   renderCard();
 }
 
-/** Every word of the book in order, starting at word `no` (runs on across RANKs; 前へ goes back before it). */
-function startCardsFrom(no) {
-  const { v } = deck();
-  const start = v ? v.words.findIndex((w) => w.no === no) : -1;
+/**
+ * Words of the book in order, starting at word `no` (前へ goes back before it). scope: all = every word
+ * (runs on across RANKs), fav = every favourite, favRank = the favourites of the word's RANK.
+ */
+function startCardsFrom(no, scope = 'all') {
+  const { title, v } = deck();
+  if (!v) return;
+  let list = v.words;
+  if (scope !== 'all') {
+    const rank = v.byNo.get(no)?.rank;
+    list = list.filter((w) => w.no === no || favs.has(favKey(title, w.no)));
+    if (scope === 'favRank') list = list.filter((w) => w.rank === rank);
+  }
+  const start = list.findIndex((w) => w.no === no);
   if (start < 0) return;
-  cards.deck = v.words;
+  cards.deck = list;
   cards.sequential = true;
   makeOrder();
   cards.i = start;
@@ -595,11 +626,11 @@ function renderCard() {
   if (!w) return;
   const { title } = deck();
   const front = ui.dir === 'en'
-    ? `<div class="c-word">${escapeHtml(w.word)}</div>${w.pron ? `<div class="d-pron">[${escapeHtml(w.pron)}]</div>` : ''}`
+    ? `<div class="c-word">${escapeHtml(w.word)}</div><button class="say big" data-say="${escapeHtml(w.word)}" aria-label="読み上げ">🔊</button>${w.pron ? `<div class="d-pron">[${escapeHtml(w.pron)}]</div>` : ''}`
     : `<ul class="c-ja">${w.senses.map((s) => `<li>${posBox(s.pos)}<span>${escapeHtml(s.meanings.join('，'))}</span></li>`).join('') || '<li>（訳語なし）</li>'}</ul>`;
   const back = ui.dir === 'en' ? detailHtml(w, { head: false }) : detailHtml(w);
   $('cardFront').innerHTML = `<div class="c-no">${w.no ?? ''}</div><div class="c-center">${front}</div><div class="c-hint">タップで裏返す</div>`;
-  $('cardBack').innerHTML = `${ui.dir === 'en' ? `<div class="c-backword">${escapeHtml(w.word)}</div>` : ''}${back}`;
+  $('cardBack').innerHTML = `${ui.dir === 'en' ? `<div class="c-backword">${escapeHtml(w.word)} <button class="say" data-say="${escapeHtml(w.word)}" aria-label="読み上げ">🔊</button></div>` : ''}${back}`;
   $('cardBack').scrollTop = 0;
   $('cards').classList.toggle('idiom', isIdioms());
   $('card').classList.toggle('flipped', cards.flipped);
@@ -611,6 +642,13 @@ function renderCard() {
   $('cardNext').textContent = cards.i === cards.order.length - 1 ? '最初から' : '次へ';
   $('cardDir').textContent = ui.dir === 'en' ? '英 → 日' : '日 → 英';
   $('cardShuffle').classList.toggle('on', ui.shuffle);
+}
+
+function sayCard() {
+  const w = cardWord();
+  if (!w) return;
+  hooks.pauseAudio?.();
+  speak(w.word);
 }
 
 function flip() {
@@ -633,6 +671,8 @@ function initCards() {
   // Tap flips; swipe left = next card, right = previous.
   cardSwipe(stage, $('cardSlide'), { next: () => move(1), prev: () => move(-1) });
   stage.addEventListener('click', (e) => {
+    const say = e.target.closest('[data-say]');
+    if (say) { e.preventDefault(); hooks.pauseAudio?.(); speak(say.dataset.say); return; }
     // Taps on the back face's scrollable details still flip, unless text is being selected.
     if (!window.getSelection()?.toString()) flip();
     e.preventDefault();
@@ -640,6 +680,7 @@ function initCards() {
   $('cardPrev').addEventListener('click', () => move(-1));
   $('cardNext').addEventListener('click', () => move(1));
   $('cardFlip').addEventListener('click', flip);
+  $('cardSay').addEventListener('click', () => sayCard());
   $('cardFav').addEventListener('click', () => {
     toggleFav(cardWord().no);
     renderCard();
@@ -662,6 +703,7 @@ function initCards() {
   $('cards').addEventListener('keydown', (e) => {
     if (e.key === 'ArrowRight') { e.preventDefault(); move(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
+    else if (e.key === 's' || e.key === 'S') { e.preventDefault(); sayCard(); }
     else if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       if (e.target.closest('button') && e.key === 'Enter') return;
       e.preventDefault();

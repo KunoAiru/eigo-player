@@ -218,11 +218,15 @@
     </section>
 
     <section>
-      <h3>読み上げの声（瞬間英作文・シャドーイング）</h3>
-      <p class="note">ブラウザ内蔵の無料の読み上げを使います。Edge の「Natural」、Chrome の「Google」の声が自然です。iPhone は 設定 → アクセシビリティ → 読み上げコンテンツ → 声 で高品質な英語の声を追加できます。</p>
+      <h3>読み上げの声（単語カード・瞬間英作文・シャドーイング）</h3>
+      <p class="note">「ブラウザの声」は無料です。Edge の「Natural」、Chrome の「Google」の声が自然です。iPhone は 設定 → アクセシビリティ → 読み上げコンテンツ → 声 で高品質な英語の声を追加できます。</p>
+      <p class="note">「Fish Audio の声」は <a href="https://fish.audio/" target="_blank" rel="noopener">fish.audio</a> の音声モデルで読み上げます（有料の API。一度読み上げた英文はこの端末に保存し、2 回目からは料金がかかりません）。fish.audio の API キーのページで作ったキーを下に入力してください。PC サーバーで使う場合は、キーを環境変数 FISH_API_KEY に入れて server.mjs を起動しても使えます。</p>
       <div class="row">
         <select id="ttsVoice" class="select" aria-label="読み上げの声"></select>
         <button id="ttsTest" class="btn ghost">試聴</button>
+      </div>
+      <div id="fishKeyRow" class="row" hidden>
+        <input id="fishKey" class="select" type="password" autocomplete="off" placeholder="Fish Audio の API キー" aria-label="Fish Audio の API キー">
       </div>
     </section>
 
@@ -271,6 +275,7 @@
     <div class="cards-head">
       <button id="cardClose" class="icon-btn" aria-label="閉じる">×</button>
       <span id="cardProgress" class="card-progress"></span>
+      <button id="cardSay" class="pill" aria-label="単語を読み上げ">🔊</button>
       <button id="cardDir" class="pill" aria-label="出題の向き">英 → 日</button>
       <button id="cardShuffle" class="pill" aria-label="シャッフル">シャッフル</button>
     </div>

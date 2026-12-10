@@ -474,3 +474,15 @@ body.view-practice .player, body.view-practice .jump-now { display: none; }
 .p-result .said { font-size: 18px; font-weight: 600; line-height: 1.6; margin: 4px 0; }
 .p-result .hit { color: var(--ok); }
 .p-result .miss { color: var(--ng); text-decoration: underline wavy; text-underline-offset: 4px; }
+
+/* favourites narrowed to one RANK */
+.chip.sub { font-size: 13px; padding-inline: 10px; border-style: dashed; }
+.chip.sub[aria-selected="true"] { border-style: solid; }
+
+/* speaker buttons on cards and example sentences */
+.say {
+  font: inherit; font-size: 15px; line-height: 1; background: none; border: 0; padding: 2px 4px;
+  margin-right: 4px; cursor: pointer; vertical-align: baseline; border-radius: 6px; color: inherit;
+}
+.say:hover, .say:focus-visible { background: var(--accent-soft); }
+.say.big { display: block; margin: 10px auto 0; font-size: 26px; padding: 6px 12px; }
