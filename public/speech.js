@@ -59,12 +59,121 @@ export function currentVoice() {
   return voices.find((v) => v.voiceURI === voiceURI) || best(voices);
 }
 
-/** The voice picked in the menu: "free:male" / "free:female" or a browser voice's URI. */
-export const selectedVoice = () => (freeGender() ? voiceURI : currentVoice()?.voiceURI || '');
+/** The voice picked in the menu: "free:male" / "free:female", "pc:<id>" or a browser voice's URI. */
+export const selectedVoice = () => (pcVoiceId() || freeGender() ? voiceURI : currentVoice()?.voiceURI || '');
 
 export function setVoice(uri) {
   voiceURI = uri;
   store.set('ttsVoice', uri);
+}
+
+/* ---------------- PC voices (GPT-SoVITS on the PC server) ---------------- */
+
+// Voices trained on the PC (server.mjs /api/voices). Their speech is kept on this device, so a word
+// heard once also plays away from the PC; anything new there falls back to a browser voice.
+let pcList = store.get('pcVoices', []);
+const pcVoiceId = () => (voiceURI.startsWith('pc:') ? voiceURI.slice(3) : null);
+export const pcVoices = () => pcList;
+
+export async function loadPcVoices() {
+  try {
+    const res = await fetch('api/voices', { cache: 'no-store' });
+    if (!res.ok) return;
+    const server = (await res.json()).voices || [];
+    pcList = [...server, ...pcList.filter((x) => !server.some((s) => s.id === x.id))];
+    store.set('pcVoices', pcList);
+    voiceListeners.forEach((fn) => fn());
+  } catch { /* not on the PC server (GitHub Pages, offline) */ }
+}
+loadPcVoices();
+
+const PC_CACHE = 'pc-tts-v1';
+const pcMemo = new Map();  // `${voice}|${rev}|${text}` -> Promise<Blob>
+const pcKey = (v, text) => `${location.origin}/__pctts/${v.id}/${v.rev}/${encodeURIComponent(text)}`;
+
+/**
+ * Stores a speech pack made on the PC (tools/build_speech_pack.mjs): speech-pack.json plus one mp3 per
+ * text. Afterwards the voice is in the menu and its texts play without the PC.
+ */
+export async function importSpeechPack(manifestFile, files, onProgress) {
+  const m = JSON.parse(await manifestFile.text());
+  const v = m.voice;
+  if (m.type !== 'speech-pack' || !v?.id || !v.rev) throw new Error('音声パックではありません');
+  const cache = await caches.open(PC_CACHE);
+  // Speech from an older training of the same voice is no longer used.
+  for (const req of await cache.keys()) {
+    const [, id, rev] = new URL(req.url).pathname.match(/^\/__pctts\/([^/]+)\/([^/]+)\//) || [];
+    if (id === v.id && rev !== v.rev) await cache.delete(req);
+  }
+  const byName = new Map(files.map((f) => [f.name, f]));
+  const names = Object.keys(m.files);
+  let done = 0;
+  for (let i = 0; i < names.length; i += 50) {
+    await Promise.all(names.slice(i, i + 50).map(async (name) => {
+      const f = byName.get(name);
+      if (!f) return;
+      await cache.put(pcKey(v, m.files[name]), new Response(f, { headers: { 'Content-Type': 'audio/mpeg' } }));
+      done++;
+    }));
+    onProgress?.(Math.min(i + 50, names.length), names.length);
+  }
+  pcList = [...pcList.filter((x) => x.id !== v.id), { id: v.id, name: v.name, rev: v.rev }];
+  store.set('pcVoices', pcList);
+  voiceListeners.forEach((fn) => fn());
+  return { voice: v, count: done };
+}
+
+function pcAudio(text, v) {
+  const k = `${v.id}|${v.rev}|${text}`;
+  if (!pcMemo.has(k)) {
+    const key = pcKey(v, text);
+    const p = (async () => {
+      const cache = await globalThis.caches?.open(PC_CACHE).catch(() => null);
+      const hit = await cache?.match(key);
+      if (hit) return hit.blob();
+      const res = await fetch(`api/tts?voice=${encodeURIComponent(v.id)}&text=${encodeURIComponent(text)}`);
+      if (!res.ok) throw new Error(res.status === 404 ? 'PC のサーバーにつながっていません' : (await res.text().catch(() => '')) || `エラー ${res.status}`);
+      const blob = await res.blob();
+      cache?.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/wav' } })).catch(() => {});
+      return blob;
+    })();
+    p.catch(() => pcMemo.delete(k));
+    pcMemo.set(k, p);
+  }
+  return pcMemo.get(k);
+}
+
+let player = null;  // <audio> playing PC speech
+let onPcError = null;
+/** fn(message) is told when PC speech fails (a browser voice is used instead). */
+export const onSpeechError = (fn) => { onPcError = fn; };
+
+function playBlob(id, blob, { rate = 1, onStart, onEnd }) {
+  const a = new Audio(URL.createObjectURL(blob));
+  player = a;
+  a.preservesPitch = true;
+  a.playbackRate = rate;
+  let started = 0;
+  const done = (ok) => {
+    if (player === a) player = null;
+    URL.revokeObjectURL(a.src);
+    if (id !== session) return;
+    session++;
+    onEnd?.(ok, started ? performance.now() - started : 0);
+  };
+  a.onplaying = () => { if (!started) { started = performance.now(); if (id === session) onStart?.(); } };
+  a.onended = () => done(true);
+  a.onerror = () => done(false);
+  a.play().catch(() => done(false));
+}
+
+function stopPlayer() {
+  if (!player) return;
+  const a = player;
+  player = null;
+  a.onended = a.onerror = null;
+  a.pause();
+  URL.revokeObjectURL(a.src);
 }
 
 let session = 0;
@@ -74,9 +183,27 @@ let session = 0;
  * onEnd(ok, ms) gets how long the speech took (used to size the pause for repeating).
  * A newer speak() or stopSpeaking() silences the callbacks of the older one.
  */
-export function speak(text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
+export function speak(text, opts = {}) {
   const id = ++session;
-  if (!ttsSupported || !text) { setTimeout(() => onEnd?.(false, 0)); return id; }
+  stopPlayer();
+  const v = pcList.find((x) => x.id === pcVoiceId());
+  if (v && text) {
+    if (ttsSupported) speechSynthesis.cancel();
+    pcAudio(text, v).then((blob) => {
+      if (id === session) playBlob(id, blob, opts);
+    }).catch((err) => {
+      if (id !== session) return;
+      onPcError?.(err?.message || String(err));
+      speakBrowser(id, text, opts);
+    });
+    return id;
+  }
+  speakBrowser(id, text, opts);
+  return id;
+}
+
+function speakBrowser(id, text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
+  if (!ttsSupported || !text) { setTimeout(() => onEnd?.(false, 0)); return; }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const v = currentVoice();
@@ -100,11 +227,11 @@ export function speak(text, { rate = 1, onStart, onBoundary, onEnd } = {}) {
   u.onerror = () => done(false);
   // Chrome can drop an utterance queued in the same tick as cancel().
   setTimeout(() => { if (id === session) speechSynthesis.speak(u); }, 60);
-  return id;
 }
 
 export function stopSpeaking() {
   session++;
+  stopPlayer();
   if (ttsSupported) speechSynthesis.cancel();
 }
 

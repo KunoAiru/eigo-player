@@ -115,9 +115,45 @@ py tools/build_sentences.py --per-level 700
 
 Tatoeba のデータ（`jpn_sentences`・`eng_sentences`・`jpn-eng_links`）を `tools/.tatoeba/` にダウンロードして使います（Git には含めません）。
 
+## 8. PC で作った声（GPT-SoVITS）をスマホで使う
+
+自分で用意した英語の録音から PC（NVIDIA GPU）で声を学習し、アプリが読み上げる英文のうち、単語帳の単語・イディオム・瞬間英作文とシャドーイングの文を全部その声で作っておき、ZIP にしてスマホに取り込みます。取り込んだ英文はオフラインでもその声で読み上げます。
+録音も学習した声も個人で使うためのもので、`voices/` は Git に含めません。
+
+準備: [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) の Windows 統合パッケージ（v2Pro 以降）を `C:\Users\<自分>\GPT-SoVITS` に置く。
+配布されたままだと `runtime/Lib/site-packages/users.pth` に配布元の PC のパスが入っていることがあるので、自分の GPT-SoVITS のパスに書き換える。
+
+1. 声を学習する（1 人 30 分〜1 時間ほど。録音は合わせて 10 分以上、1 人の声だけのもの）
+
+   ```
+   C:\Users\<自分>\GPT-SoVITS\runtime\python.exe tools/train_voice.py a "A" voices/raw/A_1.mp3 voices/raw/A_2.mp3
+   ```
+
+   - 録音を間（ま）で区切る → Whisper（large-v3）で文字起こし → 文字起こしが崩れたクリップを除く → 特徴量 → SoVITS と GPT を学習 → 学習途中の GPT と事前学習の GPT、参照音声の候補の組み合わせで単語・短い句・文を読ませ、Whisper で聞き取り直して一番はっきり聞こえる組み合わせを選ぶ → `voices/voices.json` に登録
+   - 止まっても、もう一度同じコマンドを実行すると続きから進みます。作業ファイルは `GPT-SoVITS/logs/<id>_work`、選んだ結果は `voices/<id>_eval.json`
+2. 全部の英文を作って ZIP にする（1 声 7,400 件ほど、約 2 時間。GPU は 1 つの作業にだけ使う：学習中に並べて実行しない）
+
+   ```
+   node tools/build_speech_pack.mjs a --out ../A_voice.zip
+   ```
+
+   作った音声は `voices/cache` に残るので、途中で止めても続きから作れます。
+3. ZIP をスマホにコピーし、アプリのメニュー →「ファイルを選ぶ」で ZIP を選ぶ（A と B の ZIP を一緒に選んでもかまいません）。展開したフォルダなら「フォルダを選ぶ」でも取り込めます。メニューの「読み上げの声」で声を選びます
+   - ブラウザのアプリは端末のファイルを勝手に読めないため、最初の 1 回だけ選ぶ操作が必要です。取り込んだ後は端末内に保存され、ZIP は消してもかまいません
+
+- PC のサーバー（`start.bat`）につながっているときは、ZIP にない英文（マイ単語、貼り付けた英文など）もその場で PC が作ります。PC につながっていないときにない英文は、ブラウザの声で読み上げます
+- マイ単語など後から増えた英文をオフラインでもその声にしたいときは、PC のサーバーにつないだ状態で一度読み上げる（端末に保存されます）か、増えた分だけの小さい ZIP を作って取り込みます（今までの声に追加されます）
+
+  ```
+  node tools/build_speech_pack.mjs a --only-extra --extra my-words-2026-12-11.json
+  ```
+
+  `--extra` には「マイ単語のバックアップ」で書き出したファイル、または 1 行に 1 つ英文を書いた .txt を渡します（何個でも）。`../A_voice_extra.zip` ができます
+
 ## ファイル構成
 
 - `server.mjs` … PC 用サーバー（依存なし、Node.js 18+）
+- `voices.mjs` … PC で作った声（GPT-SoVITS）の読み上げ。`server.mjs` の `/api/tts` と `tools/build_speech_pack.mjs` が使う
 - `public/` … アプリ本体（このフォルダだけで静的ホスティング可）
   - `id3.js` … mp3 タグ（Shift-JIS 対応）の読み取り
   - `db.js` … 端末内保存（IndexedDB、音声と単語データ）
@@ -131,4 +167,6 @@ Tatoeba のデータ（`jpn_sentences`・`eng_sentences`・`jpn-eng_links`）を
   - `capture.py` … Kindle の自動ページ送りと撮影 / `extract.py` … 読み取り / `build_vocab.py` … vocab.json にまとめる
   - `winocr.ps1` … Windows 標準 OCR の呼び出し
   - `build_sentences.py` … Tatoeba から sentences.json を作る
+  - `train_voice.py` … 録音から声を学習して `voices/voices.json` に登録（GPT-SoVITS の Python で実行）
+  - `build_speech_pack.mjs` … アプリが読み上げる英文を全部その声で作り、取り込み用の ZIP にする
   - `sw.js` … オフライン起動用。アプリを更新したら `CACHE` の版数を上げる

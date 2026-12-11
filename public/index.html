@@ -197,10 +197,10 @@
 
     <section>
       <h3>スマホに音声を取り込む</h3>
-      <p class="note">取り込んだ音声はこの端末に保存され、PC がオフでも再生できます。教材のフォルダ（toefl3800 など）、mp3 ファイル、または教材を丸ごとまとめた ZIP ファイルを選んでください。</p>
+      <p class="note">取り込んだ音声はこの端末に保存され、PC がオフでも再生できます。教材のフォルダ（toefl3800 など）、mp3 ファイル、または教材を丸ごとまとめた ZIP ファイルを選んでください。PC で作った声の ZIP（A_voice.zip など。展開したフォルダでも可）もここで選ぶと、読み上げの声として使えます。</p>
       <div class="row">
         <label class="btn">フォルダを選ぶ<input id="pickDir" type="file" webkitdirectory multiple hidden></label>
-        <label class="btn">ファイルを選ぶ<input id="pickFiles" type="file" accept="audio/*,.mp3,.m4a,.zip,application/zip" multiple hidden></label>
+        <label class="btn">ファイルを選ぶ<input id="pickFiles" type="file" accept="audio/*,.mp3,.m4a,.zip,application/zip,.json,application/json" multiple hidden></label>
       </div>
       <p id="importStatus" class="note"></p>
       <ul id="localBooks" class="local-books"></ul>

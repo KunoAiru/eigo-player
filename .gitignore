@@ -13,3 +13,6 @@ pages/
 __pycache__/
 tools/.youtube_key
 tools/.tatoeba/
+
+# Voice models and their source audio (personal use only, never publish)
+voices/

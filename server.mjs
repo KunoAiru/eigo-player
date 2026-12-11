@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseID3, id3TagSize } from './public/id3.js';
+import { voiceConfig, startEngine, speechWav } from './voices.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
@@ -95,6 +96,22 @@ function lanUrls() {
     .map((n) => `http://${n.address}:${PORT}/`);
 }
 
+async function pcVoices(res) {
+  const cfg = await voiceConfig();
+  res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ voices: (cfg?.voices || []).map(({ id, name, rev }) => ({ id, name, rev })) }));
+}
+
+async function pcTts(res, url) {
+  const text = url.searchParams.get('text') || '';
+  const cfg = await voiceConfig();
+  const v = cfg?.voices.find((x) => x.id === url.searchParams.get('voice'));
+  if (!text.trim() || !v) { res.writeHead(400); return res.end('bad request'); }
+  const wav = await speechWav(cfg, v, text);
+  res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store' });
+  res.end(wav);
+}
+
 async function sendFile(req, res, file) {
   let stat;
   try { stat = await fsp.stat(file); } catch { return notFound(res); }
@@ -136,6 +153,10 @@ function safeJoin(root, urlPath) {
   return full === root || full.startsWith(root + path.sep) ? full : null;
 }
 
+// Ctrl+C: exit normally, so GPT-SoVITS started for the PC voices is stopped too.
+process.on('SIGINT', () => process.exit());
+process.on('SIGBREAK', () => process.exit());
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
@@ -144,6 +165,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ books: await scanLibrary(), urls: lanUrls() }));
     }
+    if (pathname === '/api/voices') return await pcVoices(res);
+    if (pathname === '/api/tts') return await pcTts(res, url);
     if (pathname.startsWith('/audio/')) {
       const file = safeJoin(AUDIO_ROOT, pathname.slice('/audio/'.length));
       return file && !file.startsWith(HERE + path.sep) ? sendFile(req, res, file) : notFound(res);
@@ -152,8 +175,8 @@ const server = http.createServer(async (req, res) => {
     return file ? sendFile(req, res, file) : notFound(res);
   } catch (err) {
     console.error(err);
-    res.writeHead(500);
-    res.end('Server error');
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(err?.message?.startsWith('GPT-SoVITS') ? err.message : 'Server error');
   }
 });
 
@@ -164,4 +187,10 @@ server.listen(PORT, '0.0.0.0', async () => {
   console.log(`\n  PC で開く:   http://localhost:${PORT}/`);
   for (const u of lanUrls()) console.log(`  スマホで開く: ${u}`);
   console.log('\n  (止めるときは Ctrl+C)\n');
+  // Load the PC voices now, so the first word is spoken without the start-up wait.
+  const cfg = await voiceConfig();
+  if (cfg?.voices.length) {
+    console.log(`  PC の声: ${cfg.voices.map((v) => v.name).join(', ')}（GPT-SoVITS を起動中…）`);
+    startEngine(cfg).then(() => console.log('  PC の声: 準備完了'), (err) => console.log(`  PC の声: ${err.message}`));
+  }
 });

@@ -386,6 +386,26 @@ async function importFiles(fileList) {
     }
   }
   fileList = picked;
+  // A speech pack made on the PC (tools/build_speech_pack.mjs): a voice for reading aloud.
+  // Several packs (one ZIP per voice) can be picked at once.
+  const packs = picked.filter((f) => f.name === 'speech-pack.json');
+  if (packs.length) {
+    navigator.storage?.persist?.().catch(() => {});
+    const saved = [];
+    try {
+      for (const pack of packs) {
+        const { voice, count } = await speech.importSpeechPack(pack, picked, (n, total) => { status.textContent = `声を保存中… ${n} / ${total}`; });
+        saved.push(`「${voice.name}」（${count} 件）`);
+        if (saved.length === 1) speech.setVoice(`pc:${voice.id}`);
+      }
+      renderVoices();
+      status.textContent = `声${saved.join('、')}を保存しました。読み上げの声はメニューの「読み上げの声」で選べます。`;
+    } catch (err) {
+      renderVoices();
+      status.textContent = `声を保存できませんでした（空き容量を確認してください）: ${err?.message || err}`;
+    }
+    return;
+  }
   const files = [...fileList].filter((f) => AUDIO_RE.test(f.name) || f.type.startsWith('audio/'));
   const vocabFile = [...fileList].find((f) => f.name === 'vocab.json');
   if (!files.length && vocabFile) { await importVocab(vocabFile); return; }
@@ -668,11 +688,20 @@ function renderVoices() {
   const browser = voices.length
     ? voices.map((v) => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)}（${escapeHtml(v.lang)}）</option>`).join('')
     : `<option value="" disabled>${speech.ttsSupported ? '英語の声が見つかりません' : 'このブラウザは読み上げに対応していません'}</option>`;
+  const pc = [...speech.pcVoices()].sort((x, y) => x.name.localeCompare(y.name)).map((v) => `<option value="pc:${escapeHtml(v.id)}">${escapeHtml(v.name)}</option>`).join('');
   sel.innerHTML = `<optgroup label="無料の声">${free('male', '男性の声')}${free('female', '女性の声')}</optgroup>`
+    + (pc ? `<optgroup label="PC で作った声（取り込んだ英文はオフラインで使える）">${pc}</optgroup>` : '')
     + `<optgroup label="ブラウザの声を個別に選ぶ（無料）">${browser}</optgroup>`;
   sel.value = speech.selectedVoice();
 }
 speech.onVoicesChanged(renderVoices);
+// Told once per kind of failure, not on every word.
+const speechErrors = new Set();
+speech.onSpeechError((msg) => {
+  if (speechErrors.has(msg)) return;
+  speechErrors.add(msg);
+  toast(`PC の声が使えないためブラウザの声で読み上げます（${msg}）`);
+});
 $('ttsVoice').addEventListener('change', (e) => speech.setVoice(e.target.value));
 $('ttsTest').addEventListener('click', () => { audio.pause(); speech.speak('Practice makes perfect. Let\'s keep going!'); });
 
