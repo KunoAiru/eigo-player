@@ -16,3 +16,6 @@ tools/.tatoeba/
 
 # Voice models and their source audio (personal use only, never publish)
 voices/
+
+# Fixed book data (personal use only, never publish)
+fixed/
